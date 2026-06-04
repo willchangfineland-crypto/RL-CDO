@@ -14,6 +14,7 @@ def main() -> int:
     parser.add_argument("--case", default="all", help="Case selector passed to run_paper_rl_cdo_cases.jl.")
     parser.add_argument("--variant", default="full", help="Controller variant, default: full.")
     parser.add_argument("--output-dir", default=str(ROOT / "outputs" / "paper_rl_cdo_full_ae"))
+    parser.add_argument("--julia", default="julia", help="Julia executable path or command.")
     parser.add_argument("--theta-blend", type=float, default=None)
     parser.add_argument("--sat-smooth-k", type=float, default=None)
     parser.add_argument(
@@ -25,7 +26,7 @@ def main() -> int:
     args = parser.parse_args()
 
     cmd = [
-        "julia",
+        args.julia,
         "--project=.julia_env",
         str(ROOT / "run_paper_rl_cdo_cases.jl"),
         f"--case={args.case}",

@@ -21,6 +21,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run paper RL-CDO ablation variants.")
     parser.add_argument("--case", default="A", help="Case selector passed to Julia runner.")
     parser.add_argument("--output-dir", default=str(ROOT / "outputs" / "paper_rl_cdo_ablation"))
+    parser.add_argument("--julia", default="julia", help="Julia executable path or command.")
     parser.add_argument("--variants", nargs="*", default=list(VARIANTS))
     parser.add_argument(
         "--method-arg",
@@ -33,7 +34,7 @@ def main() -> int:
     for variant in args.variants:
         out_dir = Path(args.output_dir) / variant
         cmd = [
-            "julia",
+            args.julia,
             "--project=.julia_env",
             str(ROOT / "run_paper_rl_cdo_cases.jl"),
             f"--case={args.case}",

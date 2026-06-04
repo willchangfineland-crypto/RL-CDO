@@ -64,6 +64,7 @@ def main() -> int:
             f"--case={args.case}",
             "--variant=full",
             f"--output-dir={out_dir}",
+            f"--julia={args.julia}",
         ]
         for item in candidate["method_args"]:
             cmd.extend(["--method-arg", item])
@@ -88,4 +89,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

@@ -1,0 +1,12 @@
+outputs/
+results/
+cde_smoke/
+tuning_probe_*/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.bak
+.DS_Store
+

@@ -1,0 +1,13 @@
+{
+  "history_steps": 40,
+  "horizon_steps": 20,
+  "hidden_size": 64,
+  "num_layers": 2,
+  "dropout": 0.1,
+  "batch_size": 64,
+  "epochs": 25,
+  "learning_rate": 0.001,
+  "terminal_weight": 2.0,
+  "residual_loss_weight": 0.5,
+  "weight_decay": 1e-05
+}

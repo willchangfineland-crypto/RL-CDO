@@ -31,6 +31,12 @@ function paper_split_args(args::Vector{String})
             "deck-guard-lookahead-s",
             "deck-guard-collective-gain",
             "deck-guard-sink-gain",
+            "terminal-deck-guard-m",
+            "deck-guard-ref-z-gain",
+            "terminal-homing-window-s",
+            "terminal-homing-pos-gain",
+            "terminal-homing-vel-limit-mps",
+            "terminal-att-homing-gain",
             "sat-smooth-k",
             "actor-lr",
             "critic-lr",
@@ -45,6 +51,7 @@ function paper_split_args(args::Vector{String})
             "cdo-disturbance-limit-att",
             "dynamic-inversion-damping",
             "theta-rate-scale",
+            "enable-scheduled-linearization",
         )
             method_overrides[key] = value
         else
@@ -81,6 +88,18 @@ function paper_config_from_overrides(overrides::Dict{String, String})
             cfg.deck_guard_collective_gain = parse(Float64, value)
         elseif key == "deck-guard-sink-gain"
             cfg.deck_guard_sink_gain = parse(Float64, value)
+        elseif key == "terminal-deck-guard-m"
+            cfg.terminal_deck_guard_m = parse(Float64, value)
+        elseif key == "deck-guard-ref-z-gain"
+            cfg.deck_guard_ref_z_gain = parse(Float64, value)
+        elseif key == "terminal-homing-window-s"
+            cfg.terminal_homing_window_s = parse(Float64, value)
+        elseif key == "terminal-homing-pos-gain"
+            cfg.terminal_homing_pos_gain = parse(Float64, value)
+        elseif key == "terminal-homing-vel-limit-mps"
+            cfg.terminal_homing_vel_limit_mps = parse(Float64, value)
+        elseif key == "terminal-att-homing-gain"
+            cfg.terminal_att_homing_gain = parse(Float64, value)
         elseif key == "sat-smooth-k"
             cfg.sat_smooth_k = parse(Float64, value)
         elseif key == "actor-lr"
@@ -109,6 +128,8 @@ function paper_config_from_overrides(overrides::Dict{String, String})
             cfg.dynamic_inversion_damping = parse(Float64, value)
         elseif key == "theta-rate-scale"
             cfg.theta_rate_scale = parse(Float64, value)
+        elseif key == "enable-scheduled-linearization"
+            cfg.enable_scheduled_linearization = parse(Bool, value)
         else
             error("Unknown paper RL-CDO override --$(key)")
         end
@@ -150,7 +171,7 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
     base_cfg = modified_base_config(mod_cfg)
     model = modified_build_model(base_cfg)
     modified_setup_disturbance(base_cfg, model)
-    lin = paper_build_linear_model(base_cfg, model)
+    lin = paper_build_linear_model(base_cfg, model, paper_cfg)
 
     N_app = getfield(base_cfg, :horizon_steps)
     N_td = max(mod_cfg.touchdown_steps, 0)
@@ -188,6 +209,10 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
     input_saturation_ratio_hist = fill(0.0, N_total + 1)
     input_saturation_active_hist = falses(N_total + 1)
     hard_clamp_active_hist = falses(N_total + 1)
+    terminal_homing_alpha_hist = fill(NaN, N_total + 1)
+    scheduled_trim_speed_kts_hist = fill(NaN, N_total + 1)
+    scheduled_trim_phi_deg_hist = fill(NaN, N_total + 1)
+    scheduled_trim_theta_deg_hist = fill(NaN, N_total + 1)
 
     x_abs = initial_state_abs(base_cfg, model)
     xdot = vec(GenHel!(zeros(nx), x_abs, model.u_trim_pct, 0.0))
@@ -230,6 +255,7 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
         H = phase == :approach ? max(1, N_app - k + 1) : max(1, N_total - k + 1)
         y_now_abs = shmpc_output_from_state_si(x_abs)
         raw_ref = modified_reference_target_abs_si(base_cfg, mod_cfg, t_now + dt, 1, H, phase)
+        terminal_ref = touchdown_reference_abs_si(base_cfg, times[end])
         bounds = case_bounds(base_cfg, H, t_now)
         for kk in 1:H
             z_bound = modified_deck_upper_bound_abs_z_m(base_cfg, mod_cfg, t_now + kk * dt, kk, H, phase)
@@ -242,6 +268,8 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
             x_abs,
             theta_prev_deg,
             raw_ref,
+            terminal_ref,
+            N_total - k + 1,
             bounds,
             base_cfg,
             t_now,
@@ -278,6 +306,10 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
         input_saturation_ratio_hist[k] = diag.input_saturation_ratio
         input_saturation_active_hist[k] = diag.input_saturation_active
         hard_clamp_active_hist[k] = diag.hard_clamp_active
+        terminal_homing_alpha_hist[k] = diag.terminal_homing_alpha
+        scheduled_trim_speed_kts_hist[k] = diag.scheduled_trim_speed_kts
+        scheduled_trim_phi_deg_hist[k] = diag.scheduled_trim_phi_deg
+        scheduled_trim_theta_deg_hist[k] = diag.scheduled_trim_theta_deg
 
         local x_next
         local xdot_next
@@ -334,6 +366,10 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
         input_saturation_ratio_hist[k + 1] = input_saturation_ratio_hist[k]
         input_saturation_active_hist[k + 1] = input_saturation_active_hist[k]
         hard_clamp_active_hist[k + 1] = hard_clamp_active_hist[k]
+        terminal_homing_alpha_hist[k + 1] = terminal_homing_alpha_hist[k]
+        scheduled_trim_speed_kts_hist[k + 1] = scheduled_trim_speed_kts_hist[k]
+        scheduled_trim_phi_deg_hist[k + 1] = scheduled_trim_phi_deg_hist[k]
+        scheduled_trim_theta_deg_hist[k + 1] = scheduled_trim_theta_deg_hist[k]
     end
 
     final_index = min(completed_steps + 1, length(times))
@@ -386,6 +422,10 @@ function run_paper_rl_cdo_case(mod_cfg::ModifiedCaseConfig, paper_cfg::PaperRLCD
         input_saturation_ratio_hist=input_saturation_ratio_hist,
         input_saturation_active_hist=input_saturation_active_hist,
         hard_clamp_active_hist=hard_clamp_active_hist,
+        terminal_homing_alpha_hist=terminal_homing_alpha_hist,
+        scheduled_trim_speed_kts_hist=scheduled_trim_speed_kts_hist,
+        scheduled_trim_phi_deg_hist=scheduled_trim_phi_deg_hist,
+        scheduled_trim_theta_deg_hist=scheduled_trim_theta_deg_hist,
         terminal_errors=term_err,
         approach_terminal_errors=approach_term_err,
         failed_reason=failed_reason,
@@ -427,7 +467,9 @@ function write_paper_rl_cdo_csv(result)
             "z1_pos_norm", "z2_pos_norm", "z1_att_norm", "z2_att_norm",
             "actor_pos_norm", "actor_att_norm", "cdo_pos_norm", "cdo_att_norm",
             "pred_err_pos_norm", "pred_err_att_norm",
-            "command_rate_degps", "compute_time_s", "input_saturation_ratio",
+            "command_rate_degps", "compute_time_s",
+            "terminal_homing_alpha", "scheduled_trim_speed_kts", "scheduled_trim_phi_deg", "scheduled_trim_theta_deg",
+            "input_saturation_ratio",
             "input_saturation_active", "hard_clamp_active", "phase", "controller_status",
         ]
         println(io, join(header, ","))
@@ -461,7 +503,12 @@ function write_paper_rl_cdo_csv(result)
                 result.z1_pos_norm[i], result.z2_pos_norm[i], result.z1_att_norm[i], result.z2_att_norm[i],
                 result.actor_pos_norm[i], result.actor_att_norm[i], result.cdo_pos_norm[i], result.cdo_att_norm[i],
                 result.pred_err_pos_norm[i], result.pred_err_att_norm[i],
-                result.command_rate_degps[i], result.compute_time_s[i], result.input_saturation_ratio_hist[i],
+                result.command_rate_degps[i], result.compute_time_s[i],
+                result.terminal_homing_alpha_hist[i],
+                result.scheduled_trim_speed_kts_hist[i],
+                result.scheduled_trim_phi_deg_hist[i],
+                result.scheduled_trim_theta_deg_hist[i],
+                result.input_saturation_ratio_hist[i],
             ]
             num_txt = join(map(v -> @sprintf("%.9f", float(v)), row_num), ",")
             str_txt = join([
@@ -500,9 +547,11 @@ function write_paper_rl_cdo_metadata(result)
         println(io, "uses_shmpc_nominal_theta = false")
         println(io, "uses_exact_paper_equations = partial")
         println(io, "uses_local_linearized_f_g_approximation = true")
-        println(io, "local_linearization_source = linearize(GenHel!, x_trim, u_trim_pct, trim_xdot, 0.0)")
+        println(io, "local_linearization_source = speed/attitude scheduled linearize(GenHel!, x_trim, u_trim_pct, trim_xdot, 0.0) with fixed-trim fallback")
         println(io, "trim_speed_ftps = $(result.lin.trim_speed_ftps)")
         println(io, "trim_speed_kts = $(result.lin.trim_speed_kts)")
+        println(io, "scheduled_linearization_enabled = $(paper_cfg.enable_scheduled_linearization)")
+        println(io, "scheduled_linearization_points = $(length(result.lin.schedule_points))")
         println(io, "state_mapping = GenHel x[1:12]=[U,V,W,P,Q,R,phi,theta,psi,X,Y,Z], output y=[U,V,W,X,Y,Z,P,Q,R,phi,theta,psi]")
         println(io, "input_mapping = theta_deg=[theta_c,theta_s,theta_0,theta_T] -> pct_from_theta(theta_deg, theta_to_pct, theta_bias_deg)")
         println(io, "equivalent_position_loop = local linearized acceleration rows A[1:3,:], B_theta[1:3,:]")
@@ -531,9 +580,17 @@ function write_paper_rl_cdo_metadata(result)
         println(io, "deck_guard_lookahead_s = $(paper_cfg.deck_guard_lookahead_s)")
         println(io, "deck_guard_collective_gain = $(paper_cfg.deck_guard_collective_gain)")
         println(io, "deck_guard_sink_gain = $(paper_cfg.deck_guard_sink_gain)")
+        println(io, "terminal_deck_guard_m = $(paper_cfg.terminal_deck_guard_m)")
+        println(io, "terminal_homing_window_s = $(paper_cfg.terminal_homing_window_s)")
+        println(io, "terminal_homing_pos_gain = $(paper_cfg.terminal_homing_pos_gain)")
+        println(io, "terminal_homing_vel_limit_mps = $(paper_cfg.terminal_homing_vel_limit_mps)")
+        println(io, "terminal_att_homing_gain = $(paper_cfg.terminal_att_homing_gain)")
         println(io, "sat_smooth_k = $(paper_cfg.sat_smooth_k)")
         println(io, "actor_lr = $(paper_cfg.actor_lr)")
         println(io, "critic_lr = $(paper_cfg.critic_lr)")
+        println(io, "rbf_width = $(paper_cfg.rbf_width)")
+        println(io, "rbf_basis_count = $(size(paper_rbf_centers(), 2))")
+        println(io, "case_e_surrogate_statement = Case E is a GenHel-compatible high-speed surrogate, not a strict highest-EI SCONE reproduction.")
         println(io, "failed_reason = $(result.failed_reason)")
         println(io, "completed_steps = $(result.completed_steps)")
         println(io, "min_deck_margin_m = $(result.min_deck_margin_m)")

@@ -17,41 +17,51 @@ end
 
 Base.@kwdef mutable struct PaperRLCDOConfig
     variant_name::String = "full"
-    ispa_eta::Float64 = 2.6
-    ispa_predict_steps::Float64 = 2.0
-    ispa_margin_scale::Float64 = 0.20
-    ispa_min_margin::Float64 = 0.035
+    ispa_eta::Float64 = 2.2
+    ispa_predict_steps::Float64 = 3.0
+    ispa_margin_scale::Float64 = 0.30
+    ispa_min_margin::Float64 = 0.050
     filter_pos_tau::Vector{Float64} = [0.35, 0.35, 0.28]
     filter_att_tau::Vector{Float64} = [0.20, 0.20, 0.25]
-    k1_pos::Vector{Float64} = [0.36, 0.34, 0.72]
-    k2_pos::Vector{Float64} = [1.12, 1.05, 1.65]
+    k1_pos::Vector{Float64} = [0.58, 0.56, 0.95]
+    k2_pos::Vector{Float64} = [1.55, 1.45, 2.15]
     k1_att::Vector{Float64} = [5.0, 5.2, 3.2]
     k2_att::Vector{Float64} = [2.4, 2.5, 1.6]
-    cdo_predictor_gain_pos::Vector{Float64} = [3.5, 3.5, 4.2]
-    cdo_predictor_gain_att::Vector{Float64} = [5.0, 5.0, 3.8]
-    cdo_lead_gain::Float64 = 0.30
-    cdo_follow_gain::Float64 = 0.16
-    cdo_prediction_feedback_gain::Float64 = -0.45
-    cdo_disturbance_limit_pos::Float64 = 1.8
-    cdo_disturbance_limit_att::Float64 = 2.5
+    cdo_predictor_gain_pos::Vector{Float64} = [4.2, 4.2, 5.0]
+    cdo_predictor_gain_att::Vector{Float64} = [5.5, 5.5, 4.2]
+    cdo_lead_gain::Float64 = 0.40
+    cdo_follow_gain::Float64 = 0.22
+    cdo_prediction_feedback_gain::Float64 = -0.35
+    cdo_disturbance_limit_pos::Float64 = 2.6
+    cdo_disturbance_limit_att::Float64 = 3.2
     sat_smooth_k::Float64 = 0.9
-    rbf_width::Float64 = 1.6
-    actor_lr::Float64 = 0.020
-    critic_lr::Float64 = 0.030
-    nn_leakage::Float64 = 0.025
-    actor_limit_pos::Float64 = 0.60
-    actor_limit_att::Float64 = 0.80
-    weight_limit::Float64 = 4.0
-    theta_blend::Float64 = 0.30
+    rbf_width::Float64 = 1.15
+    actor_lr::Float64 = 0.012
+    critic_lr::Float64 = 0.018
+    nn_leakage::Float64 = 0.040
+    actor_limit_pos::Float64 = 0.45
+    actor_limit_att::Float64 = 0.55
+    weight_limit::Float64 = 2.5
+    theta_blend::Float64 = 0.42
     theta_rate_scale::Float64 = 1.0
-    dynamic_inversion_damping::Float64 = 2.5
-    theta_trust_deg::Vector{Float64} = [3.0, 3.0, 5.5, 5.5]
-    vertical_collective_z_gain::Float64 = 0.35
-    vertical_collective_w_gain::Float64 = 0.08
-    deck_guard_margin_m::Float64 = 0.65
-    deck_guard_lookahead_s::Float64 = 0.45
-    deck_guard_collective_gain::Float64 = 2.8
-    deck_guard_sink_gain::Float64 = 0.55
+    dynamic_inversion_damping::Float64 = 1.8
+    theta_trust_deg::Vector{Float64} = [4.0, 4.0, 7.0, 6.0]
+    vertical_collective_z_gain::Float64 = 0.55
+    vertical_collective_w_gain::Float64 = 0.12
+    terminal_homing_window_s::Float64 = 1.75
+    terminal_homing_pos_gain::Float64 = 1.35
+    terminal_homing_vel_limit_mps::Float64 = 3.5
+    terminal_att_homing_gain::Float64 = 1.00
+    deck_guard_margin_m::Float64 = 0.85
+    deck_guard_lookahead_s::Float64 = 0.65
+    deck_guard_collective_gain::Float64 = 3.4
+    deck_guard_sink_gain::Float64 = 0.75
+    terminal_deck_guard_m::Float64 = 0.18
+    deck_guard_ref_z_gain::Float64 = 0.70
+    enable_scheduled_linearization::Bool = true
+    schedule_speed_offsets_mps::Vector{Float64} = [-1.25, 0.0, 1.25]
+    schedule_roll_offsets_deg::Vector{Float64} = [0.0]
+    schedule_pitch_offsets_deg::Vector{Float64} = [-3.0, 0.0, 3.0]
 end
 
 mutable struct PaperISPAState
@@ -86,6 +96,19 @@ mutable struct PaperRLCDOState
     sum_command_rate_degps::Float64
 end
 
+Base.@kwdef mutable struct PaperRLCDOSchedulePoint
+    x_trim::Vector{Float64}
+    u_trim_pct::Vector{Float64}
+    theta_trim_deg::Vector{Float64}
+    trim_xdot::Vector{Float64}
+    A_pct::Matrix{Float64}
+    B_pct::Matrix{Float64}
+    B_theta::Matrix{Float64}
+    trim_speed_ftps::Float64
+    trim_phi_rad::Float64
+    trim_theta_rad::Float64
+end
+
 Base.@kwdef mutable struct PaperRLCDOLinearModel
     x_trim::Vector{Float64}
     u_trim_pct::Vector{Float64}
@@ -103,6 +126,7 @@ Base.@kwdef mutable struct PaperRLCDOLinearModel
     g_att::Matrix{Float64}
     g_joint::Matrix{Float64}
     g_joint_pinv::Matrix{Float64}
+    schedule_points::Vector{PaperRLCDOSchedulePoint} = PaperRLCDOSchedulePoint[]
 end
 
 function paper_variant_config(name::AbstractString)
@@ -138,15 +162,21 @@ function paper_make_loop_state(dim::Int, nbasis::Int)
 end
 
 function paper_rbf_centers()
-    vals = [-1.0, 0.0, 1.0]
-    centers = zeros(Float64, 6, 13)
+    axis_vals = [-1.25, -0.55, 0.55, 1.25]
+    centers = zeros(Float64, 6, 1 + 6 * length(axis_vals) + 8)
     c = 1
     centers[:, c] .= 0.0
     c += 1
-    for i in 1:6
-        centers[i, c] = -1.0
+    for i in 1:6, v in axis_vals
+        centers[i, c] = v
         c += 1
-        centers[i, c] = 1.0
+    end
+    for s1 in (-0.9, 0.9), s2 in (-0.9, 0.9)
+        centers[1, c] = s1
+        centers[4, c] = s2
+        c += 1
+        centers[3, c] = s1
+        centers[6, c] = s2
         c += 1
     end
     return centers
@@ -171,19 +201,76 @@ function paper_initialize_state(cfg::PaperRLCDOConfig, variant::PaperRLCDOVarian
     )
 end
 
-function paper_build_linear_model(base_cfg, model)
+function paper_linearize_point(target_vx_ft::Real, theta_to_pct::AbstractMatrix{<:Real}, theta_bias_deg::AbstractVector{<:Real}, theta_trim_deg::AbstractVector{<:Real}, trim_cache_tag::AbstractString; phi_offset_rad::Real=0.0, theta_offset_rad::Real=0.0)
+    x_trim, u_trim_pct, trim_xdot = shmpc_load_or_trim(target_vx_ft; cache_tag=trim_cache_tag)
+    x_lin = collect(float.(x_trim))
+    x_lin[7] += float(phi_offset_rad)
+    x_lin[8] += float(theta_offset_rad)
+    lin_out = linearize(GenHel!, x_lin, u_trim_pct, trim_xdot, 0.0)
+    A_pct = Matrix{Float64}(lin_out[4])
+    B_pct = Matrix{Float64}(lin_out[5])
+    theta_to_pct_m = Matrix(float.(theta_to_pct))
+    B_theta = B_pct * theta_to_pct_m
+    return PaperRLCDOSchedulePoint(
+        x_trim=x_lin,
+        u_trim_pct=collect(float.(u_trim_pct)),
+        theta_trim_deg=collect(float.(theta_trim_deg)),
+        trim_xdot=collect(float.(trim_xdot)),
+        A_pct=A_pct,
+        B_pct=B_pct,
+        B_theta=B_theta,
+        trim_speed_ftps=float(target_vx_ft),
+        trim_phi_rad=x_lin[7],
+        trim_theta_rad=x_lin[8],
+    )
+end
+
+function paper_build_linear_model(base_cfg, model, cfg::PaperRLCDOConfig)
     target_vx_ft = getfield(base_cfg, :target_vx_ms) * CASEAB_M2FT
     if base_cfg isa CDEConfig
         target_vx_ft *= getfield(base_cfg, :prediction_speed_scale)
     end
-    x_trim, u_trim_pct, trim_xdot = shmpc_load_or_trim(target_vx_ft; cache_tag=getfield(base_cfg, :trim_cache_tag))
-    lin_out = linearize(GenHel!, x_trim, u_trim_pct, trim_xdot, 0.0)
-    A_pct = Matrix{Float64}(lin_out[4])
-    B_pct = Matrix{Float64}(lin_out[5])
+    trim_cache_tag = getfield(base_cfg, :trim_cache_tag)
+    nominal = paper_linearize_point(
+        target_vx_ft,
+        model.theta_to_pct,
+        model.theta_bias_deg,
+        model.theta_trim_deg,
+        trim_cache_tag,
+    )
+    x_trim = nominal.x_trim
+    u_trim_pct = nominal.u_trim_pct
+    trim_xdot = nominal.trim_xdot
+    A_pct = nominal.A_pct
+    B_pct = nominal.B_pct
+    B_theta = nominal.B_theta
     theta_to_pct = Matrix(float.(model.theta_to_pct))
-    B_theta = B_pct * theta_to_pct
     C_y = shmpc_output_matrix_si(length(x_trim))
     g_joint = B_theta[1:6, :]
+    schedule_points = PaperRLCDOSchedulePoint[nominal]
+    if cfg.enable_scheduled_linearization
+        for dv_mps in cfg.schedule_speed_offsets_mps
+            vx_ft = target_vx_ft + dv_mps * CASEAB_M2FT
+            abs(vx_ft) < 0.01 * 1.688 && (vx_ft = sign(vx_ft == 0.0 ? target_vx_ft : vx_ft) * 0.01 * 1.688)
+            for dphi_deg in cfg.schedule_roll_offsets_deg, dtheta_deg in cfg.schedule_pitch_offsets_deg
+                if abs(dv_mps) < 1.0e-9 && abs(dphi_deg) < 1.0e-9 && abs(dtheta_deg) < 1.0e-9
+                    continue
+                end
+                push!(
+                    schedule_points,
+                    paper_linearize_point(
+                        vx_ft,
+                        model.theta_to_pct,
+                        model.theta_bias_deg,
+                        model.theta_trim_deg,
+                        trim_cache_tag;
+                        phi_offset_rad=dphi_deg * D2R,
+                        theta_offset_rad=dtheta_deg * D2R,
+                    ),
+                )
+            end
+        end
+    end
     return PaperRLCDOLinearModel(
         x_trim=collect(float.(x_trim)),
         u_trim_pct=collect(float.(u_trim_pct)),
@@ -201,10 +288,33 @@ function paper_build_linear_model(base_cfg, model)
         g_att=B_theta[4:6, :],
         g_joint=g_joint,
         g_joint_pinv=pinv(g_joint),
+        schedule_points=schedule_points,
     )
 end
 
+function paper_select_linear_point(lin::PaperRLCDOLinearModel, x_abs::AbstractVector{<:Real})
+    isempty(lin.schedule_points) && return nothing
+    x = collect(float.(x_abs))
+    vx = x[1]
+    phi = x[7]
+    theta = x[8]
+    best = lin.schedule_points[1]
+    best_score = Inf
+    for point in lin.schedule_points
+        dv = (vx - point.trim_speed_ftps) / max(abs(lin.trim_speed_ftps), 1.0)
+        dphi = (phi - point.trim_phi_rad) / (6.0 * D2R)
+        dtheta = (theta - point.trim_theta_rad) / (6.0 * D2R)
+        score = dv^2 + dphi^2 + dtheta^2
+        if score < best_score
+            best = point
+            best_score = score
+        end
+    end
+    return best
+end
+
 paper_wrap_angle(x::Real) = atan(sin(float(x)), cos(float(x)))
+paper_smoothstep01(x::Real) = (z = clamp(float(x), 0.0, 1.0); z * z * (3.0 - 2.0 * z))
 
 function paper_rotation_body_to_inertial(phi::Real, theta::Real, psi::Real)
     cphi = cos(float(phi))
@@ -222,6 +332,19 @@ end
 
 function paper_body_to_inertial_velocity(v_body::AbstractVector{<:Real}, att::AbstractVector{<:Real})
     return vec(paper_rotation_body_to_inertial(att[1], att[2], att[3]) * collect(float.(v_body)))
+end
+
+function paper_inertial_to_body_velocity(v_inertial::AbstractVector{<:Real}, att::AbstractVector{<:Real})
+    return vec(transpose(paper_rotation_body_to_inertial(att[1], att[2], att[3])) * collect(float.(v_inertial)))
+end
+
+function paper_clamp_norm(v::AbstractVector{<:Real}, limit::Real)
+    vv = collect(float.(v))
+    n = norm(vv)
+    if n > max(float(limit), 1.0e-9)
+        return vv .* (float(limit) / n)
+    end
+    return vv
 end
 
 function paper_y_to_x12_internal(y::AbstractVector{<:Real})
@@ -482,6 +605,8 @@ function paper_command!(
     x_abs::AbstractVector{<:Real},
     theta_prev_deg::AbstractVector{<:Real},
     raw_ref::AbstractVector{<:Real},
+    terminal_ref::AbstractVector{<:Real},
+    steps_remaining::Integer,
     bounds,
     base_cfg,
     t_now::Real,
@@ -492,11 +617,39 @@ function paper_command!(
     cfg = ctrl.cfg
     y_now = shmpc_output_from_state_si(x_abs)
     safe_ref, safe_dot, safe_ddot, pred_ref, ispa_cases, ispa_margins = paper_ispa!(ctrl, raw_ref, y_now, bounds, base_cfg, t_now, dt)
+    _, y_hi_now = paper_bounds_at(bounds, 1)
 
     pos = y_now[PAPER_POS_IDXS_Y]
     vel = y_now[PAPER_VEL_IDXS_Y]
     att = y_now[PAPER_ATT_IDXS_Y]
     rate = y_now[PAPER_RATE_IDXS_Y]
+    terminal = collect(float.(terminal_ref))
+    t_go = max(float(steps_remaining) * float(dt), float(dt))
+    homing_alpha = paper_smoothstep01(1.0 - t_go / max(cfg.terminal_homing_window_s, float(dt)))
+    z_ref_cap = isfinite(y_hi_now[6]) ? y_hi_now[6] - cfg.terminal_deck_guard_m : Inf
+    if isfinite(z_ref_cap)
+        safe_ref[6] = min(safe_ref[6], z_ref_cap)
+        pred_ref[6] = min(pred_ref[6], z_ref_cap)
+    end
+    if homing_alpha > 0.0
+        terminal_pos = terminal[PAPER_POS_IDXS_Y]
+        terminal_att = terminal[PAPER_ATT_IDXS_Y]
+        terminal_att_err = collect(float.(terminal_att .- att))
+        terminal_att_err[3] = paper_wrap_angle(terminal_att_err[3])
+        desired_v_inertial = paper_clamp_norm(
+            cfg.terminal_homing_pos_gain .* (terminal_pos .- pos) ./ t_go,
+            cfg.terminal_homing_vel_limit_mps,
+        )
+        desired_v_body = paper_inertial_to_body_velocity(desired_v_inertial, att)
+        desired_rate = cfg.terminal_att_homing_gain .* terminal_att_err ./ t_go
+        safe_ref[PAPER_POS_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_POS_IDXS_Y] .+ homing_alpha .* terminal_pos
+        if isfinite(z_ref_cap)
+            safe_ref[6] = min(safe_ref[6], z_ref_cap)
+        end
+        safe_ref[PAPER_VEL_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_VEL_IDXS_Y] .+ homing_alpha .* desired_v_body
+        safe_ref[PAPER_ATT_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_ATT_IDXS_Y] .+ homing_alpha .* terminal_att
+        safe_ref[PAPER_RATE_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_RATE_IDXS_Y] .+ homing_alpha .* desired_rate
+    end
     pos_ref = safe_ref[PAPER_POS_IDXS_Y]
     vel_ref = safe_ref[PAPER_VEL_IDXS_Y]
     att_ref = safe_ref[PAPER_ATT_IDXS_Y]
@@ -532,13 +685,19 @@ function paper_command!(
     desired_dot = zeros(6)
     desired_dot[1:3] .= acc_cmd_mps2 .* CASEAB_M2FT
     desired_dot[4:6] .= rate_dot_cmd
-    local_drift = lin.trim_xdot[1:6] .+ lin.A_pct[1:6, :] * (collect(float.(x_abs)) .- lin.x_trim)
+    active_lin = cfg.enable_scheduled_linearization ? paper_select_linear_point(lin, x_abs) : nothing
+    lin_x_trim = active_lin === nothing ? lin.x_trim : active_lin.x_trim
+    lin_trim_xdot = active_lin === nothing ? lin.trim_xdot : active_lin.trim_xdot
+    lin_A_pct = active_lin === nothing ? lin.A_pct : active_lin.A_pct
+    lin_B_theta = active_lin === nothing ? lin.B_theta : active_lin.B_theta
+    lin_theta_trim_deg = active_lin === nothing ? lin.theta_trim_deg : active_lin.theta_trim_deg
+    g_joint_eff = lin_B_theta[1:6, :]
+    local_drift = lin_trim_xdot[1:6] .+ lin_A_pct[1:6, :] * (collect(float.(x_abs)) .- lin_x_trim)
     rhs = desired_dot .- local_drift
-    delta_theta = paper_damped_solve(lin.g_joint, rhs, cfg.dynamic_inversion_damping)
+    delta_theta = paper_damped_solve(g_joint_eff, rhs, cfg.dynamic_inversion_damping)
     delta_theta .= clamp.(delta_theta, -cfg.theta_trust_deg, cfg.theta_trust_deg)
     vertical_boost = cfg.vertical_collective_z_gain * z1_pos[3] + cfg.vertical_collective_w_gain * z2_pos[3]
     delta_theta[3] += clamp(vertical_boost, -cfg.theta_trust_deg[3], cfg.theta_trust_deg[3])
-    _, y_hi_now = paper_bounds_at(bounds, 1)
     deck_clearance_m = isfinite(y_hi_now[6]) ? y_hi_now[6] - y_now[6] : Inf
     v_ned_now = paper_body_to_inertial_velocity(vel, att)
     sink_rate_mps = max(v_ned_now[3], 0.0)
@@ -550,7 +709,7 @@ function paper_command!(
         delta_theta[3] += clamp(deck_guard_collective_deg, 0.0, cfg.theta_trust_deg[3])
     end
     delta_theta .= clamp.(delta_theta, -cfg.theta_trust_deg, cfg.theta_trust_deg)
-    theta_uncon = lin.theta_trim_deg .+ delta_theta
+    theta_uncon = lin_theta_trim_deg .+ delta_theta
 
     theta_raw = (1.0 - cfg.theta_blend) .* collect(float.(theta_prev_deg)) .+ cfg.theta_blend .* theta_uncon
     theta_smooth, theta_cmd, sat_delta, sat_derivative, bound_active = paper_apply_saturation(theta_raw, theta_prev_deg, base_cfg, cfg, ctrl.variant, dt)
@@ -596,6 +755,10 @@ function paper_command!(
         predicted_deck_clearance_m=predicted_deck_clearance_m,
         deck_guard_need_m=deck_guard_need_m,
         deck_guard_collective_deg=deck_guard_collective_deg,
+        terminal_homing_alpha=homing_alpha,
+        scheduled_trim_speed_kts=(active_lin === nothing ? lin.trim_speed_kts : active_lin.trim_speed_ftps / 1.688),
+        scheduled_trim_phi_deg=(active_lin === nothing ? lin.x_trim[7] * R2D : active_lin.trim_phi_rad * R2D),
+        scheduled_trim_theta_deg=(active_lin === nothing ? lin.x_trim[8] * R2D : active_lin.trim_theta_rad * R2D),
         command_rate_degps=command_rate,
         compute_time_s=compute_time_s,
     )

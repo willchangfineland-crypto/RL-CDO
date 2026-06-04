@@ -28,8 +28,10 @@ P0 work is active:
 The first code pass already:
 
 - removed duplicated reference feed-forward in the position and attitude dynamic-surface loops;
-- added an ISPA-linked deck guard for collective protection;
-- exposed ISPA/CDO/RBF/deck-guard parameters as command-line overrides.
+- added ISPA-linked and terminal deck guards for collective/reference protection;
+- added terminal homing for A/B touchdown accuracy;
+- upgraded the local dynamic-inversion model from fixed trim to speed/pitch scheduled linearization;
+- recalibrated CDO, RBF actor-critic defaults, and exposed scan parameters as command-line overrides.
 
 ## Setup
 
@@ -41,6 +43,12 @@ julia --project=.julia_env -e "using Pkg; Pkg.instantiate(); Pkg.precompile()"
 ```
 
 If `julia` is not on `PATH`, call the full `julia.exe` path.
+
+On this machine Julia was found at:
+
+```powershell
+C:\Users\changxiao\AppData\Local\Programs\Julia-1.12.6\bin\julia.exe
+```
 
 ## Main Commands
 
@@ -74,6 +82,12 @@ Run the prepared P0 probe grid after Julia is available:
 python .\scripts\run_p0_probe_grid.py --case all
 ```
 
+Run only CDO gain/disturbance candidates:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case C --scan cdo
+```
+
 ## Git Workflow
 
 This directory is intended to become the GitHub-backed working repo. After each meaningful change:
@@ -85,4 +99,4 @@ git commit -m "Describe the change"
 git push
 ```
 
-Current blocker: a GitHub remote repository name is still required before the first push.
+Current blocker: the remote is configured as `https://github.com/willchangfineland-crypto/RL-CDO.git`, but this Windows network currently cannot open TCP 443 to `github.com`; retry `git push` after network access recovers.

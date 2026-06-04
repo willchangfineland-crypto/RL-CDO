@@ -59,10 +59,22 @@ Prepared P0 grid:
 python .\scripts\run_p0_probe_grid.py --case all
 ```
 
+CDO gain/disturbance scan:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case C --scan cdo
+```
+
+Actor-critic RBF/lr scan:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case A --scan actor
+```
+
 Quick smoke:
 
 ```powershell
-python .\scripts\run_p0_probe_grid.py --case A --quick
+python .\scripts\run_p0_probe_grid.py --case A --quick --julia C:\Users\changxiao\AppData\Local\Programs\Julia-1.12.6\bin\julia.exe
 ```
 
 Summarize:
@@ -86,3 +98,10 @@ P0 A/B terminal accuracy:
 - `min_deck_margin_m >= 0.0`
 
 Do not hide failures by editing metadata or summary output.
+
+## Implementation Notes
+
+- Independent RL-CDO now uses speed/pitch scheduled GenHel linearization with fixed-trim fallback.
+- A/B terminal homing becomes active in the final `terminal_homing_window_s`.
+- C/D/E deck protection uses both a reference Z cap and a collective guard.
+- Case E must be reported as a GenHel-compatible high-speed surrogate, not as a strict highest-EI SCONE reproduction.

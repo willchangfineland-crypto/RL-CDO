@@ -188,9 +188,10 @@ function modified_cases_from_args(args::Vector{String})
                 touchdown_steps=0,
                 input_tightening_deg=0.12,
                 adaptive_input_tightening_deg=0.16,
-                deck_tube_margin_m=0.08,
-                adaptive_deck_margin_m=0.08,
-                approach_reference_margin_m=0.12,
+                deck_tube_margin_m=0.16,
+                adaptive_deck_margin_m=0.14,
+                approach_reference_margin_m=0.22,
+                terminal_entry_clearance_m=0.35,
                 enable_terminal_set=false,
                 terminal_funnel_steps=0,
                 touchdown_xy_tol_m=1.10,
@@ -204,18 +205,26 @@ function modified_cases_from_args(args::Vector{String})
                 block_count=20,
                 touchdown_block_count=8,
                 touchdown_steps=8,
-                deck_tube_margin_m=0.09,
-                adaptive_deck_margin_m=0.08,
-                approach_reference_margin_m=0.14,
-                touchdown_reference_margin_m=0.05,
-                terminal_entry_clearance_m=0.45,
+                deck_tube_margin_m=0.16,
+                adaptive_deck_margin_m=0.14,
+                approach_reference_margin_m=0.24,
+                touchdown_reference_margin_m=0.10,
+                terminal_entry_clearance_m=0.55,
                 enable_terminal_set=false,
                 terminal_funnel_steps=12,
                 ancillary_gain_scale=2.0,
                 disturbance_gain_scale=0.5,
             )
         else
-            ModifiedCaseConfig(case_name=case_name)
+            ModifiedCaseConfig(
+                case_name=case_name,
+                terminal_funnel_steps=18,
+                terminal_xy_tol_m=0.75,
+                terminal_z_tol_m=0.10,
+                touchdown_xy_tol_m=0.75,
+                touchdown_z_tol_m=0.10,
+                terminal_entry_clearance_m=0.40,
+            )
         end
         for (key, value) in overrides
             if key == "output-dir"

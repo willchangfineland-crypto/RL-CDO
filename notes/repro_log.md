@@ -16,3 +16,6 @@
 - Python wrappers were syntax-checked before the clean copy in the source workspace.
 - A-E Julia regression is still pending because this session did not have `julia` on `PATH`.
 - Added `scripts/run_p0_probe_grid.py` to standardize the first P0 deck-guard/CDO probe grid once Julia is available.
+- Added explicit Julia executable support in Python runners.
+- Added speed/pitch scheduled linearization, terminal homing, stronger terminal deck guard, denser RBF basis, and broader CDO/actor scan grids.
+- Confirmed GitHub repository `willchangfineland-crypto/RL-CDO` exists and the account has push permission; local TCP 443 to GitHub is currently blocked, so push is pending.

@@ -1,4 +1,5 @@
 using LinearAlgebra
+using Printf
 
 const PAPER_Y_TO_X12 = [1, 2, 3, 10, 11, 12, 4, 5, 6, 7, 8, 9]
 const PAPER_POS_IDXS_Y = 4:6
@@ -56,6 +57,9 @@ Base.@kwdef mutable struct PaperRLCDOConfig
     deck_guard_lookahead_s::Float64 = 0.65
     deck_guard_collective_gain::Float64 = 3.4
     deck_guard_sink_gain::Float64 = 0.75
+    deck_guard_accel_gain::Float64 = 1.20
+    deck_guard_sink_accel_gain::Float64 = 0.55
+    deck_guard_accel_limit_mps2::Float64 = 3.0
     terminal_deck_guard_m::Float64 = 0.18
     deck_guard_ref_z_gain::Float64 = 0.70
     enable_scheduled_linearization::Bool = true
@@ -201,16 +205,40 @@ function paper_initialize_state(cfg::PaperRLCDOConfig, variant::PaperRLCDOVarian
     )
 end
 
-function paper_linearize_point(target_vx_ft::Real, theta_to_pct::AbstractMatrix{<:Real}, theta_bias_deg::AbstractVector{<:Real}, theta_trim_deg::AbstractVector{<:Real}, trim_cache_tag::AbstractString; phi_offset_rad::Real=0.0, theta_offset_rad::Real=0.0)
+function paper_linearize_point(
+    target_vx_ft::Real,
+    theta_to_pct::AbstractMatrix{<:Real},
+    theta_bias_deg::AbstractVector{<:Real},
+    trim_cache_tag::AbstractString,
+    linearization_cache_tag::AbstractString;
+    phi_offset_rad::Real=0.0,
+    theta_offset_rad::Real=0.0,
+)
     x_trim, u_trim_pct, trim_xdot = shmpc_load_or_trim(target_vx_ft; cache_tag=trim_cache_tag)
     x_lin = collect(float.(x_trim))
     x_lin[7] += float(phi_offset_rad)
     x_lin[8] += float(theta_offset_rad)
-    lin_out = linearize(GenHel!, x_lin, u_trim_pct, trim_xdot, 0.0)
-    A_pct = Matrix{Float64}(lin_out[4])
-    B_pct = Matrix{Float64}(lin_out[5])
+    vtrim_kts_str = @sprintf("%.2f", float(target_vx_ft) / 1.688)
+    phi_tag = @sprintf("%+.2f", float(phi_offset_rad) * R2D)
+    theta_tag = @sprintf("%+.2f", float(theta_offset_rad) * R2D)
+    phi_tag = replace(replace(phi_tag, "+" => "p"), "-" => "m", "." => "p")
+    theta_tag = replace(replace(theta_tag, "+" => "p"), "-" => "m", "." => "p")
+    ab_path = joinpath(@__DIR__, "A_B_$(vtrim_kts_str)kts_phi$(phi_tag)_theta$(theta_tag)$(linearization_cache_tag)_paper_sched.jld")
+    local A_pct
+    local B_pct
+    if isfile(ab_path) && filesize(ab_path) > 0
+        data = load(ab_path)
+        A_pct = Matrix{Float64}(data["A"])
+        B_pct = Matrix{Float64}(data["B"])
+    else
+        lin_out = linearize(GenHel!, x_lin, u_trim_pct, trim_xdot, 0.0)
+        A_pct = Matrix{Float64}(lin_out[4])
+        B_pct = Matrix{Float64}(lin_out[5])
+        save(ab_path, "A", A_pct, "B", B_pct)
+    end
     theta_to_pct_m = Matrix(float.(theta_to_pct))
     B_theta = B_pct * theta_to_pct_m
+    theta_trim_deg = theta_from_pct(u_trim_pct, inv(theta_to_pct_m), theta_bias_deg)
     return PaperRLCDOSchedulePoint(
         x_trim=x_lin,
         u_trim_pct=collect(float.(u_trim_pct)),
@@ -231,12 +259,13 @@ function paper_build_linear_model(base_cfg, model, cfg::PaperRLCDOConfig)
         target_vx_ft *= getfield(base_cfg, :prediction_speed_scale)
     end
     trim_cache_tag = getfield(base_cfg, :trim_cache_tag)
+    linearization_cache_tag = getfield(base_cfg, :linearization_cache_tag)
     nominal = paper_linearize_point(
         target_vx_ft,
         model.theta_to_pct,
         model.theta_bias_deg,
-        model.theta_trim_deg,
         trim_cache_tag,
+        linearization_cache_tag,
     )
     x_trim = nominal.x_trim
     u_trim_pct = nominal.u_trim_pct
@@ -262,8 +291,8 @@ function paper_build_linear_model(base_cfg, model, cfg::PaperRLCDOConfig)
                         vx_ft,
                         model.theta_to_pct,
                         model.theta_bias_deg,
-                        model.theta_trim_deg,
-                        trim_cache_tag;
+                        trim_cache_tag,
+                        linearization_cache_tag;
                         phi_offset_rad=dphi_deg * D2R,
                         theta_offset_rad=dtheta_deg * D2R,
                     ),
@@ -274,7 +303,7 @@ function paper_build_linear_model(base_cfg, model, cfg::PaperRLCDOConfig)
     return PaperRLCDOLinearModel(
         x_trim=collect(float.(x_trim)),
         u_trim_pct=collect(float.(u_trim_pct)),
-        theta_trim_deg=collect(float.(model.theta_trim_deg)),
+        theta_trim_deg=collect(float.(nominal.theta_trim_deg)),
         trim_xdot=collect(float.(trim_xdot)),
         A_pct=A_pct,
         B_pct=B_pct,
@@ -626,30 +655,39 @@ function paper_command!(
     terminal = collect(float.(terminal_ref))
     t_go = max(float(steps_remaining) * float(dt), float(dt))
     homing_alpha = paper_smoothstep01(1.0 - t_go / max(cfg.terminal_homing_window_s, float(dt)))
+    z_guard_ref_gain = clamp(cfg.deck_guard_ref_z_gain, 0.0, 1.0)
     z_ref_cap = isfinite(y_hi_now[6]) ? y_hi_now[6] - cfg.terminal_deck_guard_m : Inf
     if isfinite(z_ref_cap)
-        safe_ref[6] = min(safe_ref[6], z_ref_cap)
+        capped_z = min(safe_ref[6], z_ref_cap)
+        safe_ref[6] = (1.0 - z_guard_ref_gain) * safe_ref[6] + z_guard_ref_gain * capped_z
         pred_ref[6] = min(pred_ref[6], z_ref_cap)
     end
     if homing_alpha > 0.0
         terminal_pos = terminal[PAPER_POS_IDXS_Y]
+        terminal_vel = terminal[PAPER_VEL_IDXS_Y]
         terminal_att = terminal[PAPER_ATT_IDXS_Y]
         terminal_att_err = collect(float.(terminal_att .- att))
         terminal_att_err[3] = paper_wrap_angle(terminal_att_err[3])
-        desired_v_inertial = paper_clamp_norm(
+        correction_v_inertial = paper_clamp_norm(
             cfg.terminal_homing_pos_gain .* (terminal_pos .- pos) ./ t_go,
             cfg.terminal_homing_vel_limit_mps,
         )
-        desired_v_body = paper_inertial_to_body_velocity(desired_v_inertial, att)
+        desired_v_body = terminal_vel .+ paper_inertial_to_body_velocity(correction_v_inertial, att)
         desired_rate = cfg.terminal_att_homing_gain .* terminal_att_err ./ t_go
         safe_ref[PAPER_POS_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_POS_IDXS_Y] .+ homing_alpha .* terminal_pos
         if isfinite(z_ref_cap)
-            safe_ref[6] = min(safe_ref[6], z_ref_cap)
+            capped_z = min(safe_ref[6], z_ref_cap)
+            safe_ref[6] = (1.0 - z_guard_ref_gain) * safe_ref[6] + z_guard_ref_gain * capped_z
         end
         safe_ref[PAPER_VEL_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_VEL_IDXS_Y] .+ homing_alpha .* desired_v_body
         safe_ref[PAPER_ATT_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_ATT_IDXS_Y] .+ homing_alpha .* terminal_att
         safe_ref[PAPER_RATE_IDXS_Y] .= (1.0 - homing_alpha) .* safe_ref[PAPER_RATE_IDXS_Y] .+ homing_alpha .* desired_rate
     end
+    deck_clearance_m = isfinite(y_hi_now[6]) ? y_hi_now[6] - y_now[6] : Inf
+    v_ned_now = paper_body_to_inertial_velocity(vel, att)
+    sink_rate_mps = max(v_ned_now[3], 0.0)
+    predicted_deck_clearance_m = deck_clearance_m - cfg.deck_guard_lookahead_s * sink_rate_mps
+    deck_guard_need_m = max(0.0, cfg.deck_guard_margin_m - predicted_deck_clearance_m)
     pos_ref = safe_ref[PAPER_POS_IDXS_Y]
     vel_ref = safe_ref[PAPER_VEL_IDXS_Y]
     att_ref = safe_ref[PAPER_ATT_IDXS_Y]
@@ -666,6 +704,10 @@ function paper_command!(
     pos_z = vcat(z1_pos ./ [4.0, 4.0, 2.0], z2_pos ./ [4.0, 4.0, 2.5])
     actor_pos, critic_pos, _ = paper_update_actor_critic!(ctrl.pos_loop, ctrl, pos_z, z2_pos, dt, cfg.actor_limit_pos)
     acc_cmd_mps2 = vel_dot_ref .- cfg.k2_pos .* z2_pos .- cfg.k1_pos .* z1_pos .- actor_pos
+    if ctrl.variant.enable_ispa && isfinite(deck_guard_need_m)
+        guard_accel = cfg.deck_guard_accel_gain * deck_guard_need_m + cfg.deck_guard_sink_accel_gain * sink_rate_mps
+        acc_cmd_mps2[3] -= clamp(guard_accel, 0.0, cfg.deck_guard_accel_limit_mps2)
+    end
 
     z1_att = collect(float.(att .- att_ref))
     z1_att[3] = paper_wrap_angle(z1_att[3])
@@ -698,11 +740,6 @@ function paper_command!(
     delta_theta .= clamp.(delta_theta, -cfg.theta_trust_deg, cfg.theta_trust_deg)
     vertical_boost = cfg.vertical_collective_z_gain * z1_pos[3] + cfg.vertical_collective_w_gain * z2_pos[3]
     delta_theta[3] += clamp(vertical_boost, -cfg.theta_trust_deg[3], cfg.theta_trust_deg[3])
-    deck_clearance_m = isfinite(y_hi_now[6]) ? y_hi_now[6] - y_now[6] : Inf
-    v_ned_now = paper_body_to_inertial_velocity(vel, att)
-    sink_rate_mps = max(v_ned_now[3], 0.0)
-    predicted_deck_clearance_m = deck_clearance_m - cfg.deck_guard_lookahead_s * sink_rate_mps
-    deck_guard_need_m = max(0.0, cfg.deck_guard_margin_m - predicted_deck_clearance_m)
     deck_guard_collective_deg = 0.0
     if ctrl.variant.enable_ispa && isfinite(deck_guard_need_m)
         deck_guard_collective_deg = cfg.deck_guard_collective_gain * deck_guard_need_m + cfg.deck_guard_sink_gain * sink_rate_mps

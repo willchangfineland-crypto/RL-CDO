@@ -24,12 +24,13 @@ Changed in `paper_rl_cdo_controller.jl`:
   - estimates inertial vertical velocity from body-axis velocity and attitude;
   - predicts deck clearance over a short lookahead;
   - caps unsafe Z reference near the deck;
-  - adds collective correction when predicted clearance is too small.
+  - adds both vertical-acceleration and collective correction when predicted clearance is too small.
 - Added A/B terminal homing:
   - blends final-window position/velocity/attitude references toward touchdown target;
   - generates body-axis velocity references from inertial terminal position error.
 - Upgraded local dynamic inversion:
   - builds speed/pitch scheduled GenHel linearization points;
+  - caches scheduled linearization matrices as generated `A_B_*_paper_sched.jld` files;
   - selects the nearest scheduled point online with fixed-trim fallback.
 - Recalibrated actor-critic:
   - denser RBF basis;

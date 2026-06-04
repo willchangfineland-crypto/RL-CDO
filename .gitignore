@@ -8,5 +8,5 @@ __pycache__/
 *.log
 *.tmp
 *.bak
+A_B_*_paper_sched.jld
 .DS_Store
-

@@ -31,6 +31,9 @@ function paper_split_args(args::Vector{String})
             "deck-guard-lookahead-s",
             "deck-guard-collective-gain",
             "deck-guard-sink-gain",
+            "deck-guard-accel-gain",
+            "deck-guard-sink-accel-gain",
+            "deck-guard-accel-limit-mps2",
             "terminal-deck-guard-m",
             "deck-guard-ref-z-gain",
             "terminal-homing-window-s",
@@ -88,6 +91,12 @@ function paper_config_from_overrides(overrides::Dict{String, String})
             cfg.deck_guard_collective_gain = parse(Float64, value)
         elseif key == "deck-guard-sink-gain"
             cfg.deck_guard_sink_gain = parse(Float64, value)
+        elseif key == "deck-guard-accel-gain"
+            cfg.deck_guard_accel_gain = parse(Float64, value)
+        elseif key == "deck-guard-sink-accel-gain"
+            cfg.deck_guard_sink_accel_gain = parse(Float64, value)
+        elseif key == "deck-guard-accel-limit-mps2"
+            cfg.deck_guard_accel_limit_mps2 = parse(Float64, value)
         elseif key == "terminal-deck-guard-m"
             cfg.terminal_deck_guard_m = parse(Float64, value)
         elseif key == "deck-guard-ref-z-gain"
@@ -140,6 +149,11 @@ end
 function paper_finite_mean(v::AbstractVector{<:Real})
     vals = [float(x) for x in v if isfinite(float(x))]
     return isempty(vals) ? NaN : sum(vals) / length(vals)
+end
+
+function paper_finite_max(v::AbstractVector{<:Real})
+    vals = [float(x) for x in v if isfinite(float(x))]
+    return isempty(vals) ? NaN : maximum(vals)
 end
 
 function paper_terminal_norms(err::Dict)
@@ -580,7 +594,11 @@ function write_paper_rl_cdo_metadata(result)
         println(io, "deck_guard_lookahead_s = $(paper_cfg.deck_guard_lookahead_s)")
         println(io, "deck_guard_collective_gain = $(paper_cfg.deck_guard_collective_gain)")
         println(io, "deck_guard_sink_gain = $(paper_cfg.deck_guard_sink_gain)")
+        println(io, "deck_guard_accel_gain = $(paper_cfg.deck_guard_accel_gain)")
+        println(io, "deck_guard_sink_accel_gain = $(paper_cfg.deck_guard_sink_accel_gain)")
+        println(io, "deck_guard_accel_limit_mps2 = $(paper_cfg.deck_guard_accel_limit_mps2)")
         println(io, "terminal_deck_guard_m = $(paper_cfg.terminal_deck_guard_m)")
+        println(io, "deck_guard_ref_z_gain = $(paper_cfg.deck_guard_ref_z_gain)")
         println(io, "terminal_homing_window_s = $(paper_cfg.terminal_homing_window_s)")
         println(io, "terminal_homing_pos_gain = $(paper_cfg.terminal_homing_pos_gain)")
         println(io, "terminal_homing_vel_limit_mps = $(paper_cfg.terminal_homing_vel_limit_mps)")
@@ -600,7 +618,7 @@ function write_paper_rl_cdo_metadata(result)
         println(io, "final_attitude_error_norm_deg = $(att_norm)")
         println(io, "input_saturation_ratio = $(sat_ratio)")
         println(io, "hard_clamp_ratio = $(hard_ratio)")
-        println(io, "max_command_rate_degps = $(maximum(result.command_rate_degps[isfinite.(result.command_rate_degps)]))")
+        println(io, "max_command_rate_degps = $(paper_finite_max(result.command_rate_degps))")
         println(io, "mean_command_rate_degps = $(paper_finite_mean(result.command_rate_degps))")
         println(io, "mean_compute_time_s = $(paper_finite_mean(result.compute_time_s))")
         println(io, "mean_cdo_pos_norm = $(paper_finite_mean(result.cdo_pos_norm))")

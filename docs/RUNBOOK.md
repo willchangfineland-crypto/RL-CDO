@@ -103,5 +103,5 @@ Do not hide failures by editing metadata or summary output.
 
 - Independent RL-CDO now uses speed/pitch scheduled GenHel linearization with fixed-trim fallback.
 - A/B terminal homing becomes active in the final `terminal_homing_window_s`.
-- C/D/E deck protection uses both a reference Z cap and a collective guard.
+- C/D/E deck protection uses a reference Z cap, a vertical-acceleration guard, and a collective guard.
 - Case E must be reported as a GenHel-compatible high-speed surrogate, not as a strict highest-EI SCONE reproduction.

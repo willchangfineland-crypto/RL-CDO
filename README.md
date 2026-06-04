@@ -68,6 +68,12 @@ Summarize results:
 python .\scripts\summarize_paper_rl_cdo_results.py outputs\paper_rl_cdo_p0_full --csv outputs\paper_rl_cdo_p0_full\summary.csv
 ```
 
+Run the prepared P0 probe grid after Julia is available:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case all
+```
+
 ## Git Workflow
 
 This directory is intended to become the GitHub-backed working repo. After each meaningful change:
@@ -80,4 +86,3 @@ git push
 ```
 
 Current blocker: a GitHub remote repository name is still required before the first push.
-

@@ -15,4 +15,4 @@
   - exposed scan parameters through command-line overrides and Python `--method-arg`.
 - Python wrappers were syntax-checked before the clean copy in the source workspace.
 - A-E Julia regression is still pending because this session did not have `julia` on `PATH`.
-
+- Added `scripts/run_p0_probe_grid.py` to standardize the first P0 deck-guard/CDO probe grid once Julia is available.

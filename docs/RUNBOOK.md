@@ -53,6 +53,18 @@ CDO scan example:
 python .\scripts\run_paper_rl_cdo_ablation.py --case C --output-dir outputs\paper_rl_cdo_cdo_scan --method-arg cdo-lead-gain=0.40 --method-arg cdo-follow-gain=0.20
 ```
 
+Prepared P0 grid:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case all
+```
+
+Quick smoke:
+
+```powershell
+python .\scripts\run_p0_probe_grid.py --case A --quick
+```
+
 Summarize:
 
 ```powershell
@@ -74,4 +86,3 @@ P0 A/B terminal accuracy:
 - `min_deck_margin_m >= 0.0`
 
 Do not hide failures by editing metadata or summary output.
-
